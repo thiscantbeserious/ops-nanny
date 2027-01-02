@@ -278,6 +278,8 @@ Limits of these numbers:
 | `sentinel` itself | out of scope here | |
 | amd64 | the virtual machine is arm64 | |
 
+RSS counts the mapped pages of the binary. The kernel charges those to the cgroup that first read them, so with a warm page cache `memory.peak` can be lower than RSS. The 70 MiB agy runs are that case.
+
 ### 6.2 What pi is
 
 Read from its shipped documentation and changelog, versions 0.82.0 and 1.12.0, unless a row says verified.
@@ -301,14 +303,14 @@ Read from its shipped documentation and changelog, versions 0.82.0 and 1.12.0, u
 | Added to the image | 126 MB, a second runtime (Bun) | nothing | 196 MB, present today |
 | Login | API key in env or `auth.json`, or an OAuth token file that pi refreshes and rewrites | API key in one read-only file | Google OAuth directory, seeded into a writable home |
 | Where the secret lives | a writable pi home under `/state` for OAuth, or an environment variable | `/run/secrets/openai_api_key`, opened only by the engine process | `/run/secrets/agy` plus a copy under `/state/agy-home` |
-| Schema enforced by the provider | no | yes where the provider supports `response_format` | yes, by agy |
+| Schema passed to the provider | no | yes, through `response_format`. Enforcement is best effort, strict mode is not used (EG.7). | yes, by agy |
 | Tools | off by flag | none declared, none possible | denied by policy, the model still asks and loses an attempt |
 | When the model is unreachable | fallback report, raw alerts unaffected | same | same |
 | When the vendor changes the client | a new pi release can change flags or output. A version is pinned and re-verified per bump. | not applicable | happened repeatedly |
-| Code this project owns | an adapter around `pi -p`: argv, text output, stderr mapping to classes | about 200 lines and their tests | about 1400 lines of home handling and envelope parsing, existing |
+| Code this project owns | an adapter around `pi -p`: argv, text output, stderr mapping to classes | about 200 lines plus tests | about 1400 lines of home handling and envelope parsing including tests, existing |
 | What only this option offers | subscription logins, providers that are not OpenAI-compatible | smallest footprint, no third-party code in the call path | nothing |
 
-Recommendation: **B as the engine that ships. A only if a subscription login is wanted, as a second engine on the same wire contract, later.** B needs a sixteenth of A's memory, adds no dependency, and is the only option where the provider enforces the schema without a tool. The stated priorities are memory and control, and B is ahead on both. What A adds is OAuth for subscriptions, and OAuth is the part that has caused the trouble with agy.
+Recommendation: **B as the engine that ships. A only if a subscription login is wanted, as a second engine on the same wire contract, later.** B needs a sixteenth of A's memory, adds no dependency, and is the only option that hands the schema to the provider without a tool. The stated priorities are memory and control, and B is ahead on both. What A adds is OAuth for subscriptions, and OAuth is the part that has caused the trouble with agy.
 
 ### 6.4 Gemini
 
@@ -334,6 +336,7 @@ The recommendation is the bold option.
 | D4 | Does the wire contract stay, with one Go engine in the same binary? | **Yes.** It keeps the API key out of the process that parses log text, and it is what a pi engine would plug into. Cost: one extra process of about 6 MiB per attempt. Or: call the client in-process and drop the seam, which puts the key into `sentinel`. |
 | D5 | Order against the roadmap? | **This phase first**, as stated above. Or: keep it last. |
 | D6 | Memory limit after the switch? | **Measure `memory.peak` on the deployed host for a day, then set the limit.** The 1 GiB exists only because of agy. |
+| D7 | What does `ANALYZE_ENGINE` hold? | **A name from a compiled-in table (`agy`, `openai`).** Or: the path of any executable, as the decision on #88 words it. A path from the environment lets a configuration mistake run any binary, and no third engine exists. The wire contract stays open either way. |
 
 ### 6.6 The open review questions of #88
 
@@ -346,16 +349,16 @@ Answers under the recommendations of 6.5. Questions that exist only because agy 
 | 3 | agy thread count | 10 to 11 at start, measured. Moot after D2. pi: 15. Go client: 5. | 6.1 |
 | 4 | engine warnings | no `warnings` field in version 1. The one startup condition, a missing key file, is a WARN by `sentinel` itself. Unknown fields are ignored, so the field can be added later. | EG.3, EG.6 |
 | 5 | diagnostic provenance | allowed sources listed, marker test per engine | EG.5 |
-| 6 | secret placement | one file through compose `secrets:`, path in a non-secret variable | EG.6 |
+| 6 | secret placement | one file through compose `secrets:`, owned by 10001 with mode 0400, path in a non-secret variable, opened once at startup as a check | EG.6 |
 | 7 | environment allowlist | fixed base plus one prefix per dispatch row | EG.1 |
 | 8 | version, unknown fields, trailing data, deadline unit, exit codes | integer 1, ignored, `transport`, relative milliseconds, 0, 65, 78, 1 | EG.2, EG.3 |
-| 9 | agy's own print timeout | moot after D2 | |
-| 10 | schema translation | the engine reduces the schema by a fixed keyword list. `OPENAI_RESPONSE_FORMAT` steps down to `json_object` or `none`. | EG.7 |
-| 11 | `AGY_HARD_TIMEOUT` | keeps its name while agy is selectable and bounds every engine. Renamed to `ANALYZE_TIMEOUT` in the change that deletes agy. The print+30 s floor goes with agy. | EG.9 |
+| 9 | agy's own print timeout | `transport`, which keeps the `agy_failed` code | EG.0 |
+| 10 | schema translation | the engine reduces the schema by a fixed keyword list and never sends `strict`. The complete schema always travels in a system message. `OPENAI_RESPONSE_FORMAT` steps down to `json_object` or `none`. | EG.7 |
+| 11 | `AGY_HARD_TIMEOUT` | keeps its name while agy is selectable and bounds every engine. Renamed to `ANALYZE_TIMEOUT` in the change that deletes agy, together with the health-window formula. The print+30 s floor goes with agy. | EG.1, EG.9 |
 | 12 | which variables `sentinel` keeps | `ANALYZE_ENGINE` and the timeout. Engines read their own. `internal/config` checks presence and enums of `OPENAI_*` only. | EG.7 |
 | 13 | `Deps` keeps a function value | yes | EG.8 |
-| 14 | re-exec test helper | `TestMain` re-executes the test binary as a stub engine. The real engine is tested in-process through `Main`. | EG.8 |
-| 15 | housekeeping move | nothing moves. The clauses are deleted with agy. | EG.9 |
+| 14 | re-exec test helper | `TestMain` re-executes the test binary as a stub engine. The real engine is tested in-process through `Main`. A stub `refused_tool` failure is followed into the fenced correction. | EG.8 |
+| 15 | housekeeping move | nothing moves. The clauses are deleted with agy, the process-wide `HOME` included. | EG.9 |
 | 16 | plain HTTP to a LAN model | refused unless `OPENAI_ALLOW_PLAINTEXT=1` | EG.7 |
 | 17 | conformance runner | a `go test` helper. A `sentinel engine check` verb when an engine ships that is not Go. | EG.8 |
 | 18 | contract amendments | listed, applied by the code change that makes each true | EG.9 |
@@ -366,8 +369,8 @@ One TODO each under §4. Numbers are assigned on approval.
 
 | Step | Delivers | Behaviour at defaults | Live validation |
 |---|---|---|---|
-| 1. Wire contract | `internal/engine` types, the spawn and read side in `analyze`, `ANALYZE_ENGINE` with the one value `agy`, stub-engine tests, `enginetest.Conform` | unchanged | container suite |
-| 2. `openai` engine | `sentinel engine openai`, key file, compose `secrets:`, the second value of `ANALYZE_ENGINE`, contract amendments of EG.9 | unchanged, agy stays the default | container run against a stub endpoint, then 15 ticks on recorded facts against the provider of D3, first-attempt rate reported |
+| 1. Wire contract | `internal/engine` types, the spawn and read side in `analyze`, `Deps.Ask` with agy mapped to classes, `ANALYZE_ENGINE` with the one value `agy`, stub-engine tests, the first table of EG.9 | unchanged | container suite |
+| 2. `openai` engine | `sentinel engine openai`, key file, compose `secrets:`, the second value of `ANALYZE_ENGINE`, `enginetest.Conform`, mount defaults created by `install.sh`, the second table of EG.9 | unchanged while `ANALYZE_ENGINE` is unset. An existing deployment needs `install.sh` re-run once for the empty secret file. | container run against a stub endpoint, then 15 ticks on recorded facts against the provider of D3, first-attempt rate reported |
 | 3. Rollout | `ANALYZE_ENGINE=openai` on the deployed host, on the owner's yes | engine switched | one day: first-attempt rate, fallbacks, `memory.peak` |
-| 4. Remove agy | binary out of the image, `AGY_*`, the agy home and its housekeeping, the agy code and tests, reason codes and the timeout renamed, `mem_limit` from the measurement of step 3 | image about 196 MB smaller | container suite, one day on the host |
+| 4. Remove agy | binary out of the image, `AGY_*`, the agy home and its housekeeping, the agy code and tests, the timeout renamed, the third table of EG.9, `mem_limit` from the measurement of step 3 | image about 196 MB smaller | container suite, one day on the host |
 | 5. Optional, pi engine | only on D1 "both": an adapter, the pi binary in the image, `init: true` | | |
