@@ -11,7 +11,7 @@ flowchart LR
     A[analyze<br/>prompt, validate, retry, fallback] -- "request, stdin" --> E[engine executable]
     E -- "response, stdout" --> A
     E -- "HTTPS, bearer key" --> M[(model API)]
-    K[/key file<br/>0400/] -. "opened by the engine only" .-> E
+    K[/key file<br/>0400/] -. "read by the engine only" .-> E
 ```
 
 ### EG.0 The seam inside `analyze`
@@ -28,7 +28,7 @@ type Answer struct{ Candidates []Candidate } // at least one
 type Failure struct {
     Class      Class
     Diagnostic string // already sanitised and bounded (EG.3)
-    Err        error  // cause, log line only
+    Err        error  // log line only: this project's literals, the exit status, the bounded diagnostic
 }
 
 // internal/analyze
@@ -47,17 +47,17 @@ type Deps struct {
 
 An unknown value is exit 78 in `config.Load`, naming the variable. The set of values is compiled in. The variable never holds a path.
 
-agy results as classes:
+agy results as classes, first matching row:
 
 | agy observation | Class |
 |---|---|
 | binary not found | `missing` |
 | killed by the attempt deadline | `timeout` |
-| non-zero exit, or agy's own print timeout, or output that is not an envelope | `transport` |
-| envelope error naming a denied tool call | `refused_tool` |
-| `CANCELED` or `ERROR` with tokens spent, or an empty response | `empty` |
-| an OAuth marker | `unauthenticated` |
+| an OAuth marker, whatever the exit code | `unauthenticated` |
+| non-zero exit, envelope error naming a denied tool call | `refused_tool` |
+| any other non-zero exit, agy's own print timeout included | `transport` |
 | zero input tokens | `not_delivered` |
+| exit 0 with output that is not an envelope, `CANCELED` or `ERROR` with tokens spent, or an empty response | `empty` |
 | `structured_output` and `response` | two candidates in that order, sources `structured_output` and `response` |
 
 Retry, correction and fallback key on the class alone (EG.4).
@@ -66,7 +66,7 @@ Retry, correction and fallback key on the class alone (EG.4).
 
 | Property | Rule |
 |---|---|
-| Command | `sentinel engine openai`, the running binary re-executed through `os.Executable()`. No shell. A spawn that fails to start is `missing`. |
+| Command | `sentinel engine openai`, the running binary re-executed through `os.Executable()`. No shell. A spawn that fails to start is `transport`. |
 | Environment | `PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`, plus every variable with the one prefix the engine's dispatch row declares (`OPENAI_` for `openai`). Nothing else. Every passed value is non-secret by contract (EG.6). |
 | Streams | stdin is the request, then EOF. stdout is the response. stderr is discarded, and only its byte count is logged. |
 | Process group | The engine runs in its own process group. On deadline or cancellation `analyze` sends SIGTERM to the group, and SIGKILL to the group 2 s later. An engine must exit within 2 s of SIGTERM. |
@@ -157,7 +157,8 @@ The agy phrases are those of `contracts/analyze.md` §5. `invalid_json`, `schema
 |---|---|---|
 | `source` | the log | its pattern (EG.3) |
 | `diagnostic` | the log, and on `refused_tool` the fenced correction | sanitised, 200 runes (EG.3) |
-| candidate body | the validator. Its message can quote values of the body, and reaches the log and the fenced correction. | the 300-rune bound of `contracts/analyze.md` §6 step 5 |
+| candidate body | the validator. Its message can quote values of the body, and reaches the log and the fenced correction. | one-line sanitiser and 300 runes, applied before both sinks |
+| `Failure.Err` | the log | holds only this project's literal strings, the exit status and the bounded diagnostic |
 | stderr | nothing, byte count only | |
 
 `analyze` bounds the length and shape of a diagnostic. It cannot judge its content. Every engine therefore builds a diagnostic only from:
@@ -182,14 +183,14 @@ Each engine proves this with its own test: a failing call whose URL, response bo
 | The key is sent only as the `Authorization` header to the host of `OPENAI_BASE_URL`. Redirects are never followed. | a redirect would resend the prompt, and for some targets the key, to another host or over plain HTTP |
 | Never logged, never in a diagnostic, never in a prompt (C7). | |
 
-Mount sources. A compose mount whose source is absent stops the container, so both credential sources have a default that `install.sh` creates empty:
+Mount sources. A compose mount whose source is absent stops the container, so both credential sources have a default under the stack directory that `install.sh` creates empty. `install.sh` writes `AGY_CREDENTIALS_DIR` into `.env` only when that directory exists on the host.
 
 | Mount | Source | Created as |
 |---|---|---|
-| `/run/secrets/openai_api_key` | `${OPENAI_API_KEY_SOURCE:-./secrets/openai_api_key}` | empty file, 10001, `0400` |
-| `/run/secrets/agy` | `${AGY_CREDENTIALS_DIR:-./secrets/agy}` | empty directory, 10001, `0700` |
+| `/run/secrets/openai_api_key` | `${OPENAI_API_KEY_SOURCE:-<stack dir>/secrets/openai_api_key}` | empty file, 10001, `0400` |
+| `/run/secrets/agy` | `${AGY_CREDENTIALS_DIR:-<stack dir>/secrets/agy}` | empty directory, 10001, `0700` |
 
-`deploy/secrets/` is ignored by git. An empty key file is `unauthenticated`.
+The `secrets/` directory is ignored by git. The engine trims surrounding whitespace from the key. A key file that is empty after trimming is `unauthenticated`.
 
 ### EG.7 The `openai` engine
 
@@ -236,6 +237,7 @@ Mapping, first matching row:
 | 200, `finish_reason` of `length` or `content_filter`, whatever the content | `empty` |
 | 200, no choice or empty `message.content` | `empty` |
 | 200, a choice with non-empty `message.content` | one candidate, `source: "response"` |
+| anything else: connection reset, no route, a body that ends early, a 2xx other than 200 | `transport` |
 
 A required variable that is empty, or a refused `http` base URL, is exit 78. `config.Load` has already rejected both at startup, so this path is reached only by `sentinel engine openai` run by hand.
 
@@ -261,7 +263,7 @@ With the seam and `ANALYZE_ENGINE`:
 |---|---|
 | C1 layout | adds `internal/engine` (wire types, classes, the sanitiser) |
 | C3, `runtime.md` R4, the compose variable test of R8 | `ANALYZE_ENGINE`, default `agy` |
-| `analyze.md` §5, §6 steps 4 and 5, D7, §9 | keyed on the classes of EG.4. `Deps.RunAgy` becomes `Deps.Ask`. The prompt temp file goes (§8). The 2 s pause is added to D7. |
+| `analyze.md` §5, §6 steps 4 and 5, D7, §9 | keyed on the classes of EG.4. `Deps.RunAgy` becomes `Deps.Ask`. The prompt temp file goes (§8). The 2 s pause is added to D7. The validator message is sanitised and cut to 300 runes before it is logged, not only before it is quoted. The deep dive walks candidates like triage does. |
 | C7 | the exception names the engine diagnostic of EG.5, same bound, same two sinks |
 
 With the `openai` engine:
@@ -276,7 +278,7 @@ With the `openai` engine:
 | C9 | the stubbed external binaries include the engine |
 | `analyze.md` §5 | the `engine_*` codes and phrases of EG.4 |
 | `runtime.md` R1, R2, R7 | the exec list adds the engine. agy seeding and housekeeping run only with `ANALYZE_ENGINE=agy`. |
-| `runtime.md` R4, R5, R8 | the `secrets:` block and the mount defaults of EG.6, replacing the note that `secrets:` is not used. `install.sh` creates `deploy/secrets/`. |
+| `runtime.md` R4, R5, R8 | the `secrets:` block and the mount defaults of EG.6, replacing the note that `secrets:` is not used. `install.sh` creates the `secrets/` directory. |
 | ARCHITECTURE.md | the analysis path and its diagram |
 
 With the removal of agy, clauses are deleted and not moved:

@@ -355,7 +355,7 @@ Answers under the recommendations of 6.5. Questions that exist only because agy 
 | 9 | agy's own print timeout | `transport`, which keeps the `agy_failed` code | EG.0 |
 | 10 | schema translation | the engine reduces the schema by a fixed keyword list and never sends `strict`. The complete schema always travels in a system message. `OPENAI_RESPONSE_FORMAT` steps down to `json_object` or `none`. | EG.7 |
 | 11 | `AGY_HARD_TIMEOUT` | keeps its name while agy is selectable and bounds every engine. Renamed to `ANALYZE_TIMEOUT` in the change that deletes agy, together with the health-window formula. The print+30 s floor goes with agy. | EG.1, EG.9 |
-| 12 | which variables `sentinel` keeps | `ANALYZE_ENGINE` and the timeout. Engines read their own. `internal/config` checks presence and enums of `OPENAI_*` only. | EG.7 |
+| 12 | which variables `sentinel` keeps | `ANALYZE_ENGINE` and the timeout. Engines read their own. With `ANALYZE_ENGINE=openai`, `internal/config` checks presence, the URL scheme and the enums of `OPENAI_*`, and nothing else about them. | EG.7 |
 | 13 | `Deps` keeps a function value | yes | EG.8 |
 | 14 | re-exec test helper | `TestMain` re-executes the test binary as a stub engine. The real engine is tested in-process through `Main`. A stub `refused_tool` failure is followed into the fenced correction. | EG.8 |
 | 15 | housekeeping move | nothing moves. The clauses are deleted with agy, the process-wide `HOME` included. | EG.9 |
@@ -369,7 +369,7 @@ One TODO each under §4. Numbers are assigned on approval.
 
 | Step | Delivers | Behaviour at defaults | Live validation |
 |---|---|---|---|
-| 1. Wire contract | `internal/engine` types, the spawn and read side in `analyze`, `Deps.Ask` with agy mapped to classes, `ANALYZE_ENGINE` with the one value `agy`, stub-engine tests, the first table of EG.9 | unchanged | container suite |
+| 1. Wire contract | `internal/engine` types, the spawn and read side in `analyze`, `Deps.Ask` with agy mapped to classes, `ANALYZE_ENGINE` with the one value `agy`, stub-engine tests, the first table of EG.9 | reports unchanged. Three differences in the agy path: a 2 s pause before a retry after `missing` or `transport`, the validator message bounded before it is logged, and the deep dive accepting `structured_output`. | container suite |
 | 2. `openai` engine | `sentinel engine openai`, key file, compose `secrets:`, the second value of `ANALYZE_ENGINE`, `enginetest.Conform`, mount defaults created by `install.sh`, the second table of EG.9 | unchanged while `ANALYZE_ENGINE` is unset. An existing deployment needs `install.sh` re-run once for the empty secret file. | container run against a stub endpoint, then 15 ticks on recorded facts against the provider of D3, first-attempt rate reported |
 | 3. Rollout | `ANALYZE_ENGINE=openai` on the deployed host, on the owner's yes | engine switched | one day: first-attempt rate, fallbacks, `memory.peak` |
 | 4. Remove agy | binary out of the image, `AGY_*`, the agy home and its housekeeping, the agy code and tests, the timeout renamed, the third table of EG.9, `mem_limit` from the measurement of step 3 | image about 196 MB smaller | container suite, one day on the host |
