@@ -101,7 +101,7 @@ One JSON document on stdout, then exit 0. Exactly one of `candidates` and `failu
 
 | Field | Rule |
 |---|---|
-| `candidates` | one or more, in the engine's order of preference. `body` is one JSON document as a string, with markdown fences removed. |
+| `candidates` | one or more, in the engine's order of preference. `body` is the model's answer text with markdown fences removed. It is not required to be valid JSON: `analyze` classifies a body that does not parse as `invalid_json` and answers with the validator correction. |
 | `candidates[].source` | matches `^[a-z_]{1,32}$`. `analyze` logs it as `via=`. |
 | `failure.class` | one value of EG.4 |
 | `failure.diagnostic` | optional, built under EG.5 |
@@ -202,7 +202,7 @@ Go, standard library only, compiled into `sentinel`. One HTTP POST per attempt. 
 | `OPENAI_MODEL` | none | model id |
 | `OPENAI_API_KEY_FILE` | `/run/secrets/openai_api_key` | EG.6 |
 | `OPENAI_RESPONSE_FORMAT` | `json_schema` | `json_schema`, `json_object` or `none` |
-| `OPENAI_ALLOW_PLAINTEXT` | `0` | `1` permits an `http://` base URL |
+| `OPENAI_ALLOW_PLAINTEXT` | `0` | `1` permits an `http://` base URL. The prompt and the API key then cross the network unencrypted. |
 
 The engine reads these itself. `config.Load` checks them only when `ANALYZE_ENGINE=openai`: base URL and model present, the base URL's scheme `https` or permitted `http`, the enum values legal. A violation is exit 78 at startup, naming the variable. With `ANALYZE_ENGINE=agy` the variables are ignored. With `ANALYZE_ENGINE=openai` the agy credential seeding, the agy home housekeeping and their log lines do not run.
 
@@ -264,7 +264,7 @@ With the seam and `ANALYZE_ENGINE`:
 | C1 layout | adds `internal/engine` (wire types, classes, the sanitiser) |
 | C3, `runtime.md` R4, the compose variable test of R8 | `ANALYZE_ENGINE`, default `agy` |
 | `analyze.md` §5, §6 steps 4 and 5, D7, §9 | keyed on the classes of EG.4. `Deps.RunAgy` becomes `Deps.Ask`. The prompt temp file goes (§8). The 2 s pause is added to D7. The validator message is sanitised and cut to 300 runes before it is logged, not only before it is quoted. The deep dive walks candidates like triage does. |
-| C7 | the exception names the engine diagnostic of EG.5, same bound, same two sinks |
+| C7 | the exception names the engine diagnostic of EG.5, same bound, same two sinks. For agy the diagnostic is the envelope's `error` field, so the agy path keeps its exception under the new wording. |
 
 With the `openai` engine:
 

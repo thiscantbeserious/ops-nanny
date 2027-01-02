@@ -337,6 +337,7 @@ The recommendation is the bold option.
 | D5 | Order against the roadmap? | **This phase first**, as stated above. Or: keep it last. |
 | D6 | Memory limit after the switch? | **Measure `memory.peak` on the deployed host for a day, then set the limit.** The 1 GiB exists only because of agy. |
 | D7 | What does `ANALYZE_ENGINE` hold? | **A name from a compiled-in table (`agy`, `openai`).** Or: the path of any executable, as the decision on #88 words it. A path from the environment lets a configuration mistake run any binary, and no third engine exists. The wire contract stays open either way. |
+| D8 | What must the rollout show before agy is deleted? | **Over one day on the deployed host: no fallback report caused by the engine contract or the schema (`invalid_json`, `schema_invalid`, `engine_rejected`, `engine_unauth`), and a first-attempt rate of at least two thirds, the agy field baseline.** If the day misses the bar, agy stays the default and step 4 does not start. The owner may set another bar. |
 
 ### 6.6 The open review questions of #88
 
@@ -372,5 +373,5 @@ One TODO each under §4. Numbers are assigned on approval.
 | 1. Wire contract | `internal/engine` types, the spawn and read side in `analyze`, `Deps.Ask` with agy mapped to classes, `ANALYZE_ENGINE` with the one value `agy`, stub-engine tests, the first table of EG.9 | reports unchanged. Three differences in the agy path: a 2 s pause before a retry after `missing` or `transport`, the validator message bounded before it is logged, and the deep dive accepting `structured_output`. | container suite |
 | 2. `openai` engine | `sentinel engine openai`, key file, compose `secrets:`, the second value of `ANALYZE_ENGINE`, `enginetest.Conform`, mount defaults created by `install.sh`, the second table of EG.9 | unchanged while `ANALYZE_ENGINE` is unset. An existing deployment needs `install.sh` re-run once for the empty secret file. | container run against a stub endpoint, then 15 ticks on recorded facts against the provider of D3, first-attempt rate reported |
 | 3. Rollout | `ANALYZE_ENGINE=openai` on the deployed host, on the owner's yes | engine switched | one day: first-attempt rate, fallbacks, `memory.peak` |
-| 4. Remove agy | binary out of the image, `AGY_*`, the agy home and its housekeeping, the agy code and tests, the timeout renamed, the third table of EG.9, `mem_limit` from the measurement of step 3 | image about 196 MB smaller | container suite, one day on the host |
+| 4. Remove agy, only after step 3 met the bar of D8 and on the owner's go | binary out of the image, `AGY_*`, the agy home and its housekeeping, the agy code and tests, the timeout renamed, the third table of EG.9, `mem_limit` from the measurement of step 3 | image about 196 MB smaller | container suite, one day on the host |
 | 5. Optional, pi engine | only on D1 "both": an adapter, the pi binary in the image, `init: true` | | |
