@@ -250,3 +250,57 @@ The implementer's report is: the diff + verbatim RED output + verbatim GREEN out
 
 11. **The user performs the final review and merges.** No TODO reaches `main` without their explicit approval on the PR, not on an agent APPROVE, not on green gates, not on my own verification. `--no-ff`, so `main` carries one merge commit per TODO. If they request changes, it returns to phase 1 on the same branch; the iteration cap does not apply to their rounds.
 12. Task → completed only after the merge. Then wait for their go for the next TODO, a merged PR is not a go for the next one.
+
+## 5. Roadmap: any host, new collectors, switchable engines
+
+Status: proposed, not approved. No phase has started.
+
+Goal: the supervisor runs unchanged on any Linux host, checks only what that
+host has, covers a mail server, and delivers the important findings without
+the LLM. Nothing listens on a host port.
+
+### Rules for every phase
+
+1. A phase starts with one specification PR. It changes contracts and this
+   plan only, no code. It lists every open design question with its options
+   and a recommendation.
+2. The specification PR gets an adversarial review, then the owner decides
+   each question and approves the PR.
+3. Code follows in separate PRs, one TODO each, under the protocol of §4. A
+   PR that needs a contract change the specification did not foresee stops
+   and returns to step 1.
+4. TODO numbers are assigned when a phase's specification is approved.
+5. Phases run in order. The next specification may be written while the
+   previous phase is being built, nothing more.
+
+### Phases
+
+| Phase | Delivers | Specification answers | Code PRs | Source |
+|---|---|---|---|---|
+| A. Groundwork | one name everywhere, a `network` section that sees the host | compatibility of the install markers on the deployed host, which path holds the host's listeners | rename, `network` fix | #76 |
+| B. Collector seam | collectors as packages behind one table, a conformance helper, a not-applicable state for sources a host lacks | the 16 open questions of #89, the Docker option | table without behaviour change, package split with conformance helper, availability and marker | #89 |
+| C. Collectors | unit state, logins and bans, mail queue and rejects, reboot and upgrade state, certificates, blocklists, containers | source, permissions, facts shape, availability rule and failure mapping per collector | one per collector | new |
+| D. Rules | findings that reach the operator without the LLM | rule format, key scheme shared with the analyzer, thresholds, place in the tick | rule evaluation, rule sets | #79 |
+| E. Deployment | a host description that is not `install.sh`, a check-in that alarms on silence. This is T11 with NixOS added to its platform list, and it keeps T11's rule of read-only recon on the real host before design. | what a host must declare, which parts of host integration stay platform-specific, the check-in interval and threshold | host documentation, check-in | T11, #78 |
+| F. Engines | analysis engines as executables, a second engine | the 18 open questions of #88 | wire contract with the agy engine, OpenAI-compatible engine | #88 |
+
+Rollout follows a phase, never precedes it: first the host already deployed,
+then new hosts, each read-only validated first and each on the owner's
+explicit yes.
+
+### Measured before planning
+
+Checked with the published image under the production flags on a virtual
+machine, unprivileged, all capabilities dropped:
+
+| Finding | Phase |
+|---|---|
+| `$HOST_PROC/net` links to `self/net`, the container's own network namespace. The section reports no listeners. `$HOST_PROC/1/net/tcp` is readable and holds the host's. | A |
+| `sensors -j` exits 1 on a host without sensors. The section is an error on every tick. | B |
+| `/sys/fs/cgroup/system.slice/<unit>/cgroup.events` is readable and shows `populated 1` for a running unit. The systemd private socket is not accessible. | C |
+| With no mailrise, a queued message that reaches `OUTBOX_SMTP_AFTER` attempts is sent over SMTP only and is never delivered. Read from the code, not run. | E |
+
+### Not in this roadmap
+
+Metrics export for an external scraper, data for a status application, the
+findings knowledge base (#66), meshing.
