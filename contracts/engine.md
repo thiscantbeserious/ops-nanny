@@ -180,7 +180,7 @@ Each engine proves this with its own test: a failing call whose URL, response bo
 | On the host the file is owned by uid 10001 with mode `0400`. | A compose file secret is a bind mount. It keeps the host file's owner and mode, and the container has no capability to override them. |
 | `OPENAI_API_KEY_FILE` holds the path. No variable holds the key. | the allowlist of EG.1 then carries no secret |
 | Only the engine process reads the file. With `ANALYZE_ENGINE=openai`, `sentinel` opens and closes it once at startup without reading, and logs one WARN if that fails. | An existence check passes for a file the process cannot open. Same uid, so "only the engine reads" is a discipline and not a permission boundary. |
-| The key is sent only as the `Authorization` header to the host of `OPENAI_BASE_URL`. Redirects are never followed. | a redirect would resend the prompt, and for some targets the key, to another host or over plain HTTP |
+| The key is sent only as the `Authorization` header to the host of `OPENAI_BASE_URL`. Redirects are never followed. | a redirect would resend the prompt, and for some targets the key, to another host or over plain HTTP. With `OPENAI_ALLOW_PLAINTEXT=1` the key itself crosses the network unencrypted. |
 | Never logged, never in a diagnostic, never in a prompt (C7). | |
 
 Mount sources. A compose mount whose source is absent stops the container, so both credential sources have a default under the stack directory that `install.sh` creates empty. `install.sh` writes `AGY_CREDENTIALS_DIR` into `.env` only when that directory exists on the host.
@@ -249,7 +249,7 @@ A required variable that is empty, or a refused `http` base URL, is exit 78. `co
 | conformance | an engine answers the fixture requests within the grammar of EG.3 and EG.4, and exits 65 on a bad request | one helper, `enginetest.Conform(t, argv, env)`, called from each engine's tests |
 | engine | every row of EG.7's mapping, the two messages, the reduced schema, no redirect followed, the marker test of EG.5, that the key appears in no output | the engine's `Main(stdin, stdout, env)` called in-process against `httptest.Server` |
 | end to end | a diagnostic reaches the log and never a report | one `analyze` test through the real spawn path and a stub engine |
-| container | the engine runs under the production flags and answers through a model endpoint stub inside the container | `test/container_test.go` |
+| container | the engine runs under the production flags and answers through a model endpoint stub inside the container. A key file owned by root with mode `0400` gives the startup WARN and `unauthenticated` on the attempt. | `test/container_test.go` |
 
 Tests that stub the model call do so through `Deps.Ask`.
 
