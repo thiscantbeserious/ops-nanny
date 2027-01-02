@@ -250,3 +250,124 @@ The implementer's report is: the diff + verbatim RED output + verbatim GREEN out
 
 11. **The user performs the final review and merges.** No TODO reaches `main` without their explicit approval on the PR, not on an agent APPROVE, not on green gates, not on my own verification. `--no-ff`, so `main` carries one merge commit per TODO. If they request changes, it returns to phase 1 on the same branch; the iteration cap does not apply to their rounds.
 12. Task → completed only after the merge. Then wait for their go for the next TODO, a merged PR is not a go for the next one.
+
+## 6. Engine phase: analysis without agy
+
+Status: proposed, not approved. No code exists. Contract: [contracts/engine.md](contracts/engine.md), also proposed.
+
+Goal: the analysis stops depending on the Antigravity CLI and on a Google login, and its memory cost falls far enough to run on a host with 3.8 GB beside ClamAV and Rspamd.
+
+This phase is the roadmap's engine phase, moved to the front. The roadmap proposal lists it last. Nothing in the other phases is a precondition for it, and it removes the largest memory cost before the supervisor is rolled out to a second host. Proposed order: engines, groundwork, collector seam, collectors, rules, deployment. The rename of the groundwork phase then also covers the files this phase adds.
+
+### 6.1 Measured
+
+Published image, podman on a virtual machine (arm64), `--read-only --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 --memory 1g --pids-limit 256`, tmpfs `/tmp` with `noexec`. One call with a 27 kB prompt against a model API stub on the host that answers after 2 s. Three runs each, range given.
+
+| Client | Peak RSS | cgroup `memory.peak` | Threads | On disk |
+|---|---|---|---|---|
+| Go client, standard library, static | 6.1 to 6.3 MiB | 9.5 to 9.9 MiB | 4 to 5 | 5.6 MB, 0 when compiled into `sentinel` |
+| `pi` 1.12.0, release binary, `-p --no-tools --no-extensions --no-session --offline` | 99 to 101 MiB | 117 to 119 MiB | 15 | 124 MB binary, 126 MB unpacked |
+| `agy` 1.1.18, no credentials, exits at the login prompt | 155 to 158 MiB | 70 to 225 MiB | 10 to 11 | 196 MB |
+
+Limits of these numbers:
+
+| Not measured | Why | What is known instead |
+|---|---|---|
+| `agy` during a model turn | needs the Google credential, which was not touched. A local `agy` 1.1.27 run on macOS ended after 3 s with `Agent execution terminated due to error`. | The agy row is a lower bound. On the deployed host `memory.peak` sat at the 512 MiB limit before the limit was raised to 1 GiB (compose comment, read, not re-measured). |
+| a real provider | the stub replaces the model | the client's memory does not depend on who answers |
+| `sentinel` itself | out of scope here | |
+| amd64 | the virtual machine is arm64 | |
+
+### 6.2 What pi is
+
+Read from its shipped documentation and changelog, versions 0.82.0 and 1.12.0, unless a row says verified.
+
+| Question | Answer |
+|---|---|
+| Identity | the pi coding agent, `earendil-works/pi-mono`, TypeScript |
+| Run without a terminal | yes, `-p`. Piped stdin is merged into the prompt. Verified in the measurement above. |
+| Tools off | yes, `--no-tools`. Verified: the run completed with no tool declared. |
+| JSON output forced by a schema | no flag. `--mode json` is an event stream, not an answer format. Schema enforcement exists only for tool arguments, so it needs a TypeScript extension that defines a tool, which contradicts tools off. |
+| Providers | about 35 by API key, among them OpenAI, Anthropic, Gemini, OpenRouter, Mistral, and any OpenAI-compatible server through `models.json` |
+| Login | API key by environment variable or `auth.json` (0600). OAuth subscriptions for ChatGPT, Claude, GitHub Copilot, xAI. Google's CLI and Antigravity logins were removed in 0.71.0, after a report of an account disabled for using them from pi. |
+| Delivery | npm package on Node 22, or a release tarball with a Bun-compiled binary per platform. The binary is dynamically linked against glibc. Verified: it ran in the image as it is. |
+| Network at start | update check and install telemetry, off with `PI_OFFLINE=1` |
+
+### 6.3 Options
+
+| | A. `pi` as the engine | B. Own Go client | C. Keep `agy` |
+|---|---|---|---|
+| Peak memory per call | about 100 MiB | about 6 MiB | 155 MiB at start, above 512 MiB seen in the field |
+| Added to the image | 126 MB, a second runtime (Bun) | nothing | 196 MB, present today |
+| Login | API key in env or `auth.json`, or an OAuth token file that pi refreshes and rewrites | API key in one read-only file | Google OAuth directory, seeded into a writable home |
+| Where the secret lives | a writable pi home under `/state` for OAuth, or an environment variable | `/run/secrets/openai_api_key`, opened only by the engine process | `/run/secrets/agy` plus a copy under `/state/agy-home` |
+| Schema enforced by the provider | no | yes where the provider supports `response_format` | yes, by agy |
+| Tools | off by flag | none declared, none possible | denied by policy, the model still asks and loses an attempt |
+| When the model is unreachable | fallback report, raw alerts unaffected | same | same |
+| When the vendor changes the client | a new pi release can change flags or output. A version is pinned and re-verified per bump. | not applicable | happened repeatedly |
+| Code this project owns | an adapter around `pi -p`: argv, text output, stderr mapping to classes | about 200 lines and their tests | about 1400 lines of home handling and envelope parsing, existing |
+| What only this option offers | subscription logins, providers that are not OpenAI-compatible | smallest footprint, no third-party code in the call path | nothing |
+
+Recommendation: **B as the engine that ships. A only if a subscription login is wanted, as a second engine on the same wire contract, later.** B needs a sixteenth of A's memory, adds no dependency, and is the only option where the provider enforces the schema without a tool. The stated priorities are memory and control, and B is ahead on both. What A adds is OAuth for subscriptions, and OAuth is the part that has caused the trouble with agy.
+
+### 6.4 Gemini
+
+| Route | Needs | Verdict |
+|---|---|---|
+| Gemini API with an API key, Google's OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`) | a key from AI Studio. No OAuth. | Works with option B directly. No connector. Raw `response_format: json_schema` on that endpoint is not documented, so the first run decides between `json_schema` and `json_object`. Not yet run. |
+| Subscription quota through a proxy that logs in as Gemini CLI or Antigravity (CLIProxyAPI and similar) | a second container that holds and refreshes Google OAuth tokens | Not recommended. Google has called this a violation of its terms and has suspended accounts for it. |
+| LiteLLM proxy | a Python service, API keys only for Gemini | No gain over the direct route. Its memory was not measured, its documentation sizes a worker in GiB. |
+
+A connector is not needed in the first step, and with an API key not at all. If one is ever added it is a deployment matter: its own container, its own secret, its own memory limit, and `OPENAI_BASE_URL` points at it. No sentinel code changes.
+
+On the free tier Google uses prompts to improve its models, except for users in the EEA, Switzerland and the UK, where the paid-tier terms apply. The prompt contains log lines and the host name.
+
+### 6.5 Decisions for the owner
+
+The recommendation is the bold option.
+
+| # | Question | Options |
+|---|---|---|
+| D1 | Which engine ships? | **B, own Go client.** A, pi. Both, B first. |
+| D2 | What happens to agy? | **Stays selectable in its current in-process form until the new engine has run on the deployed host, then is deleted. Never ported to the wire contract.** Or: ported as a third engine and kept. Porting moves about 1400 lines that are deleted one step later. |
+| D3 | Provider and model for the first rollout? | Owner's choice. The contract only requires an OpenAI-compatible endpoint over HTTPS. Gemini by API key keeps the current model family. |
+| D4 | Does the wire contract stay, with one Go engine in the same binary? | **Yes.** It keeps the API key out of the process that parses log text, and it is what a pi engine would plug into. Cost: one extra process of about 6 MiB per attempt. Or: call the client in-process and drop the seam, which puts the key into `sentinel`. |
+| D5 | Order against the roadmap? | **This phase first**, as stated above. Or: keep it last. |
+| D6 | Memory limit after the switch? | **Measure `memory.peak` on the deployed host for a day, then set the limit.** The 1 GiB exists only because of agy. |
+
+### 6.6 The open review questions of #88
+
+Answers under the recommendations of 6.5. Questions that exist only because agy would become an engine fall away with D2.
+
+| # | Question | Answer | Where |
+|---|---|---|---|
+| 1 | process group and kill | own group, SIGTERM to the group, SIGKILL after 2 s | EG.1 |
+| 2 | `init: true` | not in this phase. The Go engine has no children, so nothing is orphaned. Required with the first engine that spawns a child (pi). | |
+| 3 | agy thread count | 10 to 11 at start, measured. Moot after D2. pi: 15. Go client: 5. | 6.1 |
+| 4 | engine warnings | no `warnings` field in version 1. The one startup condition, a missing key file, is a WARN by `sentinel` itself. Unknown fields are ignored, so the field can be added later. | EG.3, EG.6 |
+| 5 | diagnostic provenance | allowed sources listed, marker test per engine | EG.5 |
+| 6 | secret placement | one file through compose `secrets:`, path in a non-secret variable | EG.6 |
+| 7 | environment allowlist | fixed base plus one prefix per dispatch row | EG.1 |
+| 8 | version, unknown fields, trailing data, deadline unit, exit codes | integer 1, ignored, `transport`, relative milliseconds, 0, 65, 78, 1 | EG.2, EG.3 |
+| 9 | agy's own print timeout | moot after D2 | |
+| 10 | schema translation | the engine reduces the schema by a fixed keyword list. `OPENAI_RESPONSE_FORMAT` steps down to `json_object` or `none`. | EG.7 |
+| 11 | `AGY_HARD_TIMEOUT` | keeps its name while agy is selectable and bounds every engine. Renamed to `ANALYZE_TIMEOUT` in the change that deletes agy. The print+30 s floor goes with agy. | EG.9 |
+| 12 | which variables `sentinel` keeps | `ANALYZE_ENGINE` and the timeout. Engines read their own. `internal/config` checks presence and enums of `OPENAI_*` only. | EG.7 |
+| 13 | `Deps` keeps a function value | yes | EG.8 |
+| 14 | re-exec test helper | `TestMain` re-executes the test binary as a stub engine. The real engine is tested in-process through `Main`. | EG.8 |
+| 15 | housekeeping move | nothing moves. The clauses are deleted with agy. | EG.9 |
+| 16 | plain HTTP to a LAN model | refused unless `OPENAI_ALLOW_PLAINTEXT=1` | EG.7 |
+| 17 | conformance runner | a `go test` helper. A `sentinel engine check` verb when an engine ships that is not Go. | EG.8 |
+| 18 | contract amendments | listed, applied by the code change that makes each true | EG.9 |
+
+### 6.7 Code PRs, after this specification is approved
+
+One TODO each under §4. Numbers are assigned on approval.
+
+| Step | Delivers | Behaviour at defaults | Live validation |
+|---|---|---|---|
+| 1. Wire contract | `internal/engine` types, the spawn and read side in `analyze`, `ANALYZE_ENGINE` with the one value `agy`, stub-engine tests, `enginetest.Conform` | unchanged | container suite |
+| 2. `openai` engine | `sentinel engine openai`, key file, compose `secrets:`, the second value of `ANALYZE_ENGINE`, contract amendments of EG.9 | unchanged, agy stays the default | container run against a stub endpoint, then 15 ticks on recorded facts against the provider of D3, first-attempt rate reported |
+| 3. Rollout | `ANALYZE_ENGINE=openai` on the deployed host, on the owner's yes | engine switched | one day: first-attempt rate, fallbacks, `memory.peak` |
+| 4. Remove agy | binary out of the image, `AGY_*`, the agy home and its housekeeping, the agy code and tests, reason codes and the timeout renamed, `mem_limit` from the measurement of step 3 | image about 196 MB smaller | container suite, one day on the host |
+| 5. Optional, pi engine | only on D1 "both": an adapter, the pi binary in the image, `init: true` | | |
