@@ -249,5 +249,6 @@ The per-component contracts live under [contracts/](contracts/), an implementer 
 | T5 state | [contracts/state.md](contracts/state.md) |
 | T6 notify + runtime | [contracts/notify.md](contracts/notify.md), [contracts/runtime.md](contracts/runtime.md) |
 | T7 image/CI/install | [contracts/runtime.md](contracts/runtime.md) (Dockerfile, compose, install.sh) |
+| engine phase (PLAN.md §6, proposed) | [contracts/engine.md](contracts/engine.md), [contracts/analyze.md](contracts/analyze.md) |
 
 Where a component contract disagrees with this file, this file wins (see top).
